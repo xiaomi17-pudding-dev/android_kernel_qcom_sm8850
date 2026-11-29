@@ -235,12 +235,50 @@ COPY_FILES = [
     "drivers/soc/qcom/qcom-pbs.c",
 ]
 
+# ACK UFS core of ufs-qcom.ko (CONFIG_SCSI_UFS_QCOM_PRIVATE_CORE), copied flat into
+# drivers/ufs/host/ufs-qcom-core/ with ".c" renamed to ".c.h": DDK builds every
+# .c of a module's srcs, these are only included by the ufs-qcom-core-*.c wrappers.
+UFS_QCOM_CORE_FILES = [
+    "drivers/ufs/core/ufshcd.c",
+    "drivers/ufs/core/ufshcd-priv.h",
+    "drivers/ufs/core/ufs-sysfs.c",
+    "drivers/ufs/core/ufs-sysfs.h",
+    "drivers/ufs/core/ufs-mcq.c",
+    "drivers/ufs/core/ufs-txeq.c",
+    "drivers/ufs/core/ufs-debugfs.c",
+    "drivers/ufs/core/ufs-debugfs.h",
+    "drivers/ufs/core/ufs_bsg.c",
+    "drivers/ufs/core/ufs_bsg.h",
+    "drivers/ufs/core/ufshcd-crypto.c",
+    "drivers/ufs/core/ufshcd-crypto.h",
+    "drivers/ufs/core/ufs-hwmon.c",
+    "drivers/ufs/core/ufs-fault-injection.c",
+    "drivers/ufs/core/ufs-fault-injection.h",
+    "drivers/ufs/core/ufs_trace.h",
+    "drivers/ufs/core/ufs_trace_types.h",
+    "drivers/ufs/host/ufshcd-pltfrm.c",
+    "drivers/ufs/host/ufshcd-pltfrm.h",
+]
+
+def ufs_qcom_core_file(file):
+    name = file.split("/")[-1]
+    if name.endswith(".c"):
+        name += ".h"
+    return "drivers/ufs/host/ufs-qcom-core/" + name
+
 def define_common_upstream_files():
     for file in COPY_FILES:
         copy_file(
             name = "copied-" + file,
             src = "//common:{}".format(file),
             out = file,
+        )
+
+    for file in UFS_QCOM_CORE_FILES:
+        copy_file(
+            name = "copied-ufs-qcom-core-" + file,
+            src = "//common:{}".format(file),
+            out = ufs_qcom_core_file(file),
         )
 
     copy_file(

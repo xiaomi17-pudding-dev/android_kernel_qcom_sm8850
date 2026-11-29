@@ -45,6 +45,9 @@
 #include <ufs/ufshci.h>
 #include <ufs/ufs_quirks.h>
 #include <ufs/ufshcd-crypto-qti.h>
+#if IS_ENABLED(CONFIG_SCSI_UFS_QCOM_PRIVATE_CORE)
+#include "ufs-qcom-core.h"
+#endif
 
 #define MCQ_QCFGPTR_MASK	GENMASK(7, 0)
 #define MCQ_QCFGPTR_UNIT	0x200
@@ -6568,7 +6571,34 @@ static struct platform_driver ufs_qcom_pltform = {
 		.acpi_match_table = ACPI_PTR(ufs_qcom_acpi_match),
 	},
 };
+#if IS_ENABLED(CONFIG_SCSI_UFS_QCOM_PRIVATE_CORE)
+static int __init ufs_qcom_module_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&ufs_qcom_pltform);
+	if (ret)
+		return ret;
+
+	/* Registers the device W-LUN driver; it binds to W-LUNs added meanwhile */
+	ret = ufs_qcom_core_init();
+	if (ret)
+		platform_driver_unregister(&ufs_qcom_pltform);
+
+	return ret;
+}
+
+static void __exit ufs_qcom_module_exit(void)
+{
+	platform_driver_unregister(&ufs_qcom_pltform);
+	ufs_qcom_core_exit();
+}
+
+module_init(ufs_qcom_module_init);
+module_exit(ufs_qcom_module_exit);
+#else
 module_platform_driver(ufs_qcom_pltform);
+#endif
 
 MODULE_DESCRIPTION("Qualcomm UFS host controller driver");
 MODULE_LICENSE("GPL v2");

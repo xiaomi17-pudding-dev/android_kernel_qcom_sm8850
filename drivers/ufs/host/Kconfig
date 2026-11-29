@@ -34,6 +34,18 @@ config SCSI_UFS_QCOM
 	  Select this if you have UFS controller on QCOM chipset.
 	  If unsure, say N.
 
+config SCSI_UFS_QCOM_PRIVATE_CORE
+	bool "Build a private UFS core into the QCOM UFS driver"
+	depends on SCSI_UFS_QCOM && SCSI_UFSHCD=y
+	help
+	  Build the ACK UFS core sources into ufs-qcom.ko, as a private
+	  instance next to the core of the kernel, and register its device
+	  W-LUN driver from ufs-qcom. For bootloaders that pass
+	  initcall_blacklist=ufshcd_core_init, which leaves the core of the
+	  kernel without that driver.
+
+	  If unsure, say N.
+
 config SCSI_UFS_QCOM_SCMI
 	tristate "QCOM specific hooks to UFS controller platform driver with SCMI support"
 	depends on SCSI_UFSHCD_PLATFORM && ARCH_QCOM

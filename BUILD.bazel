@@ -279,6 +279,7 @@ filegroup(
         "//common:drivers/thermal/thermal_netlink.h",
         "//common:drivers/thermal/thermal_thresholds.h",
         "//common:drivers/tty/hvc/hvc_console.h",
+        "//common:drivers/ufs/core/ufs_trace.h",
         "//common:drivers/ufs/host/ufshcd-pltfrm.h",
         "//common:drivers/usb/dwc3/core.h",
         "//common:drivers/usb/dwc3/debug.h",
