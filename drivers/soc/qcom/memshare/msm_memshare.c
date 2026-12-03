@@ -5,6 +5,7 @@
  */
 
 #include <linux/err.h>
+#include <linux/device/faux.h>
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/dma-mapping.h>
@@ -171,6 +172,27 @@ static int shared_hyp_unmapping(int index)
 	return ret;
 }
 
+/*
+ * Named parent-less device for the SSR ramdumps. GKI 6.18 no longer lets
+ * unsigned modules use root_device_register(); faux devices replace root
+ * devices upstream and are allowed.
+ */
+static struct device *memshare_dump_dev_create(const char *name)
+{
+	struct faux_device *fdev;
+
+	if (!name)
+		return ERR_PTR(-ENOMEM);
+	fdev = faux_device_create(name, NULL, NULL);
+	return fdev ? &fdev->dev : ERR_PTR(-ENOMEM);
+}
+
+static void memshare_dump_dev_destroy(struct device *dev)
+{
+	if (!IS_ERR_OR_NULL(dev))
+		faux_device_destroy(to_faux_device(dev));
+}
+
 static void memshare_collect_ssr_ramdump(int index)
 {
 	int ret;
@@ -185,7 +207,7 @@ static void memshare_collect_ssr_ramdump(int index)
 	}
 
 	if (!memblock[index].subdev) {
-		memblock[index].subdev = root_device_register(devm_kasprintf(memsh_drv->dev,
+		memblock[index].subdev = memshare_dump_dev_create(devm_kasprintf(memsh_drv->dev,
 			GFP_KERNEL, "memshare_client_id-%d", memblock[index].client_id));
 		if (IS_ERR(memblock[index].subdev)) {
 			dev_err(memsh_drv->dev,
@@ -999,7 +1021,7 @@ static int memshare_child_probe(struct platform_device *pdev)
 		}
 
 		if (memblock[num_clients].ssr_ramdump) {
-			memblock[num_clients].subdev = root_device_register(devm_kasprintf(
+			memblock[num_clients].subdev = memshare_dump_dev_create(devm_kasprintf(
 			    memsh_drv->dev, GFP_KERNEL, "memshare_client-%s", drv->client_name));
 
 			if (IS_ERR(memblock[num_clients].subdev))
@@ -1082,10 +1104,7 @@ static void memshare_remove(struct platform_device *pdev)
 	}
 
 	for (int i = 0; i < MAX_CLIENTS; i++) {
-		if (!memblock[i].subdev)
-			continue;
-
-		root_device_unregister(memblock[i].subdev);
+		memshare_dump_dev_destroy(memblock[i].subdev);
 	}
 }
 
