@@ -19,6 +19,7 @@
 
 #include <linux/completion.h>
 #include <linux/delay.h>
+#include <linux/dma-mapping.h>
 #include <linux/errno.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/gunyah/gh_common.h>
@@ -30,6 +31,7 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
+#include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/rhashtable.h>
 #include <linux/scatterlist.h>
@@ -117,6 +119,7 @@ static struct {
 
 	/* static shared buffer from DT, shared once the TEE VM is up */
 	struct resource shm;
+	void *shm_pool_cpu;	/* set when shm was allocated from memory-region */
 	u32 shm_label;
 	gh_memparcel_handle_t shm_handle;
 	bool shm_shared;
@@ -1021,10 +1024,65 @@ static int msgq_rm_notifier(struct notifier_block *nb, unsigned long cmd,
 	return NOTIFY_OK;
 }
 
+/*
+ * The static buffer is either a plain "shared-buffer" region or, as in the
+ * stock pudding device tree, a reserved shared-dma-pool in "memory-region"
+ * that the driver binds and allocates as a whole.
+ */
+static int msgq_get_shm(struct device *dev)
+{
+	struct device_node *np = dev->of_node;
+	struct device_node *shm_np;
+	struct resource res;
+	dma_addr_t dma;
+	int rc;
+
+	shm_np = of_parse_phandle(np, "shared-buffer", 0);
+	if (shm_np) {
+		rc = of_address_to_resource(shm_np, 0, &msgq_ctx.shm);
+		of_node_put(shm_np);
+		return rc;
+	}
+
+	shm_np = of_parse_phandle(np, "memory-region", 0);
+	if (!shm_np) {
+		dev_err(dev, "no shared-buffer or memory-region\n");
+		return -EINVAL;
+	}
+	rc = of_address_to_resource(shm_np, 0, &res);
+	of_node_put(shm_np);
+	if (rc)
+		return rc;
+
+	rc = of_reserved_mem_device_init_by_idx(dev, np, 0);
+	if (rc) {
+		dev_err(dev, "failed to bind reserved memory-region: %d\n", rc);
+		return rc;
+	}
+	msgq_ctx.shm_pool_cpu = dma_alloc_attrs(dev, resource_size(&res), &dma,
+						GFP_KERNEL,
+						DMA_ATTR_FORCE_CONTIGUOUS);
+	if (!msgq_ctx.shm_pool_cpu) {
+		of_reserved_mem_device_release(dev);
+		return -ENOMEM;
+	}
+	msgq_ctx.shm = DEFINE_RES_MEM(dma, resource_size(&res));
+	return 0;
+}
+
+static void msgq_put_shm(struct device *dev)
+{
+	if (!msgq_ctx.shm_pool_cpu)
+		return;
+	dma_free_attrs(dev, resource_size(&msgq_ctx.shm), msgq_ctx.shm_pool_cpu,
+		       msgq_ctx.shm.start, DMA_ATTR_FORCE_CONTIGUOUS);
+	msgq_ctx.shm_pool_cpu = NULL;
+	of_reserved_mem_device_release(dev);
+}
+
 static int mitee_msgq_probe(struct platform_device *pdev)
 {
 	struct device_node *np = pdev->dev.of_node;
-	struct device_node *shm_np;
 	int rc;
 
 	if (!of_property_read_bool(np, "xiaomi,master"))
@@ -1040,18 +1098,13 @@ static int mitee_msgq_probe(struct platform_device *pdev)
 	if (rc)
 		msgq_ctx.peer_name = GH_SELF_VM;
 
-	shm_np = of_parse_phandle(np, "shared-buffer", 0);
-	if (!shm_np) {
-		dev_err(&pdev->dev, "no shared-buffer\n");
-		return -EINVAL;
-	}
-	rc = of_address_to_resource(shm_np, 0, &msgq_ctx.shm);
-	of_node_put(shm_np);
+	rc = msgq_get_shm(&pdev->dev);
 	if (rc)
 		return rc;
 	if (resource_size(&msgq_ctx.shm) <= MSGQ_STATIC_SHM_SIZE) {
 		dev_err(&pdev->dev, "shared-buffer too small\n");
-		return -EINVAL;
+		rc = -EINVAL;
+		goto err_put_shm;
 	}
 
 	msgq_ctx.dev = &pdev->dev;
@@ -1067,7 +1120,7 @@ static int mitee_msgq_probe(struct platform_device *pdev)
 
 	rc = rhashtable_init(&msgq_ctx.shm_handles, &shm_rhash_params);
 	if (rc)
-		return rc;
+		goto err_put_shm;
 
 	msgq_ctx.msgq = gh_msgq_register(GH_MSGQ_LABEL_TEST_OEMVM);
 	if (IS_ERR(msgq_ctx.msgq)) {
@@ -1096,6 +1149,8 @@ err_unregister_msgq:
 	gh_msgq_unregister(msgq_ctx.msgq);
 err_destroy_rhash:
 	rhashtable_destroy(&msgq_ctx.shm_handles);
+err_put_shm:
+	msgq_put_shm(&pdev->dev);
 	return rc;
 }
 
@@ -1111,6 +1166,7 @@ static void mitee_msgq_remove(struct platform_device *pdev)
 	msgq_unshare_static();
 
 	rhashtable_free_and_destroy(&msgq_ctx.shm_handles, rh_free_fn, NULL);
+	msgq_put_shm(&pdev->dev);
 }
 
 static const struct of_device_id mitee_msgq_match[] = {
