@@ -418,14 +418,18 @@ static int cluster_power_cb(struct notifier_block *nb,
 		if (!cpumask_intersects(cluster_gov->genpd->cpus, cpu_online_mask))
 			return NOTIFY_OK;
 
-		if (!cluster_gov->state_allowed[pd->state_idx])
-			return NOTIFY_BAD;
-
 		if (cluster_gov->genpd->suspended_count != 0) {
 			clear_cpu_predict_history();
 			clear_cluster_history(cluster_gov);
 			break;
 		}
+
+		/*
+		 * A disabled state is governor policy for runtime idle. System
+		 * suspend picks the deepest state without a governor; keep it.
+		 */
+		if (!cluster_gov->state_allowed[pd->state_idx])
+			return NOTIFY_BAD;
 
 		for_each_cpu(cpu, cluster_gov->genpd->cpus) {
 			if (cpu_online(cpu)) {
